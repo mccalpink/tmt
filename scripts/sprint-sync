@@ -5,6 +5,7 @@
 #   "click",
 #   "jinja2",
 #   "jira",
+#   "requests",
 #   "ruamel.yaml",
 # ]
 # ///
@@ -24,11 +25,13 @@ from jira import JIRA
 from jira.resources import Issue
 from ruamel.yaml import YAML
 
-from common import Item  # isort: skip
+from common import Item, fetch_sprint_items  # isort: skip
 
 JIRA_SERVER = "https://redhat.atlassian.net/"
 JIRA_PROJECT = "TMT"
 JIRA_BOARD_ID = 1411
+
+PROPOSED_SPRINT = "Proposed"
 
 
 class SyncItem:
@@ -221,8 +224,7 @@ def find_jira_issues(
 
 def sync_sprint(
     jira: JIRA,
-    sprint_id: int,
-    jira_items: list[Issue],
+    sprint: str,
     github_items: list[Item],
     dry: bool = False,
 ) -> None:
@@ -233,12 +235,19 @@ def sync_sprint(
     missing GitHub items into the Jira sprint.
 
     :param jira: authenticated Jira client.
-    :param sprint_id: ID of the sprint.
-    :param jira_items: list of Jira issues currently in the sprint.
+    :param sprint: name of the sprint.
     :param github_items: list of GitHub project sprint items.
     :param dry: if ``True``, only show what would be done without
         making any changes.
     """
+
+    # Sprint names in Jira are prefixed with 'TMT'
+    sprint_name = f"TMT {sprint}"
+    sprint_id = find_sprint_id(jira, sprint_name)
+
+    click.echo(f"Syncing sprint: {sprint_name}{' (dry mode)' if dry else ''}")
+
+    jira_items = fetch_jira_items(jira, sprint_name)
 
     github_items_by_url = {item.url: item for item in github_items}
     urls_to_process = set(github_items_by_url.keys())
@@ -303,6 +312,10 @@ def main(sprint: str, dry: bool, yaml_file: IO[str]) -> None:
     Removed items are dropped, new items are added, no status changes
     are performed.
 
+    The same run also synchronizes the GitHub Proposed sprint into the
+    Jira sprint ``TMT Proposed``. Set GITHUB_PERSONAL_ACCESS_TOKEN
+    so the Proposed fetch is not rate limited.
+
     Example usage:
 
     \b
@@ -316,17 +329,19 @@ def main(sprint: str, dry: bool, yaml_file: IO[str]) -> None:
         JIRA_TOKEN .... Personal access token
     """
 
-    click.echo(f"Syncing sprint: {sprint}{' (dry mode)' if dry else ''}")
-
-    # Sprint names in Jira are prefixed with 'TMT'
-    sprint_name = f"TMT {sprint}"
-
     jira = connect_to_jira()
 
-    sprint_id = find_sprint_id(jira, sprint_name)
-    github_items = load_github_items(yaml_file)
-    jira_items = fetch_jira_items(jira, sprint_name)
-    sync_sprint(jira, sprint_id, jira_items, github_items, dry=dry)
+    sync_sprint(jira, sprint, load_github_items(yaml_file), dry=dry)
+
+    if sprint == PROPOSED_SPRINT:
+        return
+
+    sync_sprint(
+        jira,
+        PROPOSED_SPRINT,
+        fetch_sprint_items(PROPOSED_SPRINT),
+        dry=dry,
+    )
 
 
 if __name__ == "__main__":
